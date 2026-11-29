@@ -2,7 +2,7 @@
 /**
  * Plugin Name:  Consent Suite
  * Description:  Consimțământ cookie GDPR/CCPA, blocare scripturi, scaner de cookie-uri, jurnal de consimțământ.
- * Version:      1.0.4
+ * Version:      1.1.0
  * Requires PHP: 7.4
  * License:      GPL-2.0-or-later
  * Text Domain:  consent-suite
@@ -10,7 +10,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'CCM_VERSION', '1.0.4' );
+define( 'CCM_VERSION', '1.1.0' );
 define( 'CCM_PATH', plugin_dir_path( __FILE__ ) );
 define( 'CCM_URL', plugin_dir_url( __FILE__ ) );
 
@@ -47,6 +47,7 @@ function ccm_default_settings() {
         'position'           => 'bottom-left',
         'consent_version'    => 1,             // bump to re-prompt everyone
         'cookie_expiry_days' => 365,
+        'log_retention_days' => 180,
         'log_consents'       => 1,
         'block_scripts'      => 1,
         'block_iframes'      => 1,
@@ -68,7 +69,7 @@ function ccm_default_settings() {
         ),
         'texts'              => array(
             'title'       => 'Respectăm confidențialitatea ta',
-            'message'     => 'Folosim cookie-uri pentru a îmbunătăți experiența de navigare și pentru a analiza traficul. Apasă „Acceptă toate" pentru a-ți da acordul.',
+            'message'     => 'Folosim cookie-uri pentru a îmbunătăți experiența de navigare și pentru a analiza traficul. Alege ce categorii accepți; poți schimba oricând preferințele.',
             'accept'      => 'Acceptă toate',
             'reject'      => 'Respinge toate',
             'prefs'       => 'Personalizează',
@@ -78,6 +79,28 @@ function ccm_default_settings() {
         ),
         'custom_rules'       => array(), // [ ['match'=>'domain.com', 'category'=>'analytics'], ... ]
     );
+}
+
+/** Migrare o singură dată: păstrează setările existente, completează cheile noi. */
+function ccm_maybe_upgrade() {
+    $installed = get_option( 'ccm_version', '0' );
+    if ( version_compare( $installed, CCM_VERSION, '>=' ) ) return;
+
+    $defaults = ccm_default_settings();
+    $settings = get_option( 'ccm_settings', array() );
+    if ( ! is_array( $settings ) ) $settings = array();
+    $settings = wp_parse_args( $settings, $defaults );
+    foreach ( array( 'texts', 'categories', 'colors' ) as $key ) {
+        $settings[ $key ] = wp_parse_args( is_array( $settings[ $key ] ?? null ) ? $settings[ $key ] : array(), $defaults[ $key ] );
+    }
+
+    $old = 'Folosim cookie-uri pentru a îmbunătăți experiența de navigare și pentru a analiza traficul. Apasă „Acceptă toate" pentru a-ți da acordul.';
+    if ( isset( $settings['texts']['message'] ) && $old === $settings['texts']['message'] ) {
+        $settings['texts']['message'] = $defaults['texts']['message'];
+    }
+
+    update_option( 'ccm_settings', $settings );
+    update_option( 'ccm_version', CCM_VERSION );
 }
 
 register_activation_hook( __FILE__, function () {
@@ -126,9 +149,17 @@ register_activation_hook( __FILE__, function () {
     if ( ! wp_next_scheduled( 'ccm_scan_event' ) ) {
         wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'ccm_scan_event' );
     }
+    if ( ! wp_next_scheduled( 'ccm_cleanup_event' ) ) {
+        wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'ccm_cleanup_event' );
+    }
 } );
 
-foreach ( array( 'plugin', 'public', 'blocker', 'rest', 'scanner', 'geo', 'admin' ) as $f ) {
+register_deactivation_hook( __FILE__, function () {
+    wp_clear_scheduled_hook( 'ccm_scan_event' );
+    wp_clear_scheduled_hook( 'ccm_cleanup_event' );
+} );
+
+foreach ( array( 'plugin', 'legal', 'public', 'blocker', 'rest', 'scanner', 'geo', 'admin' ) as $f ) {
     require CCM_PATH . "includes/class-ccm-{$f}.php";
 }
 CCM_Plugin::instance();

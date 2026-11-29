@@ -15,8 +15,9 @@ Install manually on each site:
 3. Activate "Consent Suite".
 
 The plugin registers as `consent-suite/consent-suite.php`. On activation it
-schedules a daily on-site cookie scan (WP-Cron) and stores its settings in the
-site's database — nothing client-specific lives in this repo.
+schedules a daily on-site cookie scan and a daily cleanup of old consent logs
+(WP-Cron), and stores its settings in the site's database — nothing
+client-specific lives in this repo.
 
 ## Updates
 
@@ -42,6 +43,24 @@ add_filter( 'ccm_auto_update_plugin', '__return_true' );
 The build script enforces that the header version, `CCM_VERSION`, and the tag all
 match. Build locally with `bin/build-release.sh X.Y.Z`.
 
+## Consent banner, legal pages and retention
+
+- The banner always includes an equally sized **Respinge toate** (reject all)
+action, both on the first layer and in the preferences dialog. Rejecting stores
+the choice with all optional categories disabled.
+- **Consent Suite → Pagini legale** generates Romanian drafts for Terms and
+Conditions, Privacy Policy and Cookie Policy. The cookie policy uses the active
+cookies detected on the site; regenerate the pages after a new scan. Pages are
+created as drafts by default, and existing published pages are not unpublished
+by an update. Review the generated text before publishing — it is a starting
+point, not legal advice.
+- **Settings → Valabilitate consimțământ** controls how long the visitor's choice
+is kept (default 365 days). **Păstrare jurnal** controls automatic deletion of
+consent-log rows (default 180 days, minimum 7). A daily WP-Cron event applies the
+retention.
+- **Jurnal de consimțământ → Șterge jurnalul** deletes all consent-log rows on
+demand, after confirmation. The same retention period is shown on that page.
+
 ## Cookie scanner
 
 Two scanners share one classification dictionary:
@@ -53,7 +72,40 @@ Two scanners share one classification dictionary:
   capture third-party and JS-set cookies, then pushes results to the site via the
   authenticated REST endpoint.
 
-To run the headless scanner against a site:
+### Dashboard local (recomandat)
+
+Dashboardul gestionează lista de site-uri și pornește scanarea headless pentru
+toate deodată, apoi trimite rezultatele înapoi în WordPress.
+
+1. `npm install` — o singură dată, descarcă Puppeteer.
+2. `npm run dashboard` → deschide http://127.0.0.1:4173.
+3. Adaugă un site: adresa + **Token de scanare** (WordPress → Consent Suite → Setări).
+4. Apasă **Scanează toate**.
+
+Site-urile, tokenurile și rezultatele rămân local în `dashboard/data/` (git-ignorat).
+Dacă portul e ocupat: `PORT=4174 npm run dashboard`.
+
+Dacă scanarea se oprește cu „Could not find Chrome”, instalează browserul o dată:
+
+```bash
+npm run browser
+```
+
+#### Acces din rețeaua locală
+
+Implicit dashboardul ascultă doar pe calculatorul pe care îl pornești. Pentru a-l
+deschide de pe alt computer din aceeași rețea:
+
+```bash
+npm run dashboard:lan
+```
+
+În terminal apar adresele, de exemplu `http://192.168.1.23:4173`; deschide acea
+adresă pe celălalt computer. Dacă sistemul întreabă dacă permiți conexiuni
+intrătoare pentru Node, acceptă. Dashboardul nu are autentificare — folosește
+`--lan` doar într-o rețea de încredere. Portul se schimbă la fel ca mai sus.
+
+### CLI (opțional)
 
 1. In the site's admin (Consent Suite → settings), copy the **Scan token**.
 2. Create a local `config.json` (git-ignored):

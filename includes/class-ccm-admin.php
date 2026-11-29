@@ -11,12 +11,15 @@ class CCM_Admin {
         add_action( 'admin_post_ccm_scan',    array( $this, 'queue_scan' ) );
         add_action( 'admin_post_ccm_export',  array( $this, 'export_csv' ) );
         add_action( 'admin_post_ccm_regen_token', array( $this, 'regen_token' ) );
+        add_action( 'admin_post_ccm_legal_save', array( $this, 'save_legal' ) );
+        add_action( 'admin_post_ccm_purge_logs', array( $this, 'purge_logs' ) );
     }
 
     public function menu() {
         add_menu_page( 'Consent Suite', 'Consent Suite', 'manage_options', 'consent-suite', array( $this, 'settings_page' ), 'dashicons-privacy' );
         add_submenu_page( 'consent-suite', 'Cookie-uri', 'Cookie-uri', 'manage_options', 'ccm-cookies', array( $this, 'cookies_page' ) );
         add_submenu_page( 'consent-suite', 'Jurnal de consimțământ', 'Jurnal de consimțământ', 'manage_options', 'ccm-log', array( $this, 'log_page' ) );
+        add_submenu_page( 'consent-suite', 'Pagini legale', 'Pagini legale', 'manage_options', 'ccm-legal', array( $this, 'legal_page' ) );
     }
 
     public function settings_page() {
@@ -44,7 +47,8 @@ class CCM_Admin {
                     <input class="regular-text" name="s[texts][accept]"  value="<?php echo esc_attr( $s['texts']['accept'] ); ?>">
                     <input class="regular-text" name="s[texts][reject]"  value="<?php echo esc_attr( $s['texts']['reject'] ); ?>">
                     <input class="regular-text" name="s[texts][prefs]"   value="<?php echo esc_attr( $s['texts']['prefs'] ); ?>">
-                    <input class="regular-text" name="s[texts][revisit]" value="<?php echo esc_attr( $s['texts']['revisit'] ); ?>"></td></tr>
+                    <input class="regular-text" name="s[texts][revisit]" value="<?php echo esc_attr( $s['texts']['revisit'] ); ?>">
+                    <p class="description">Butonul „Respinge toate” este afișat întotdeauna, atât în banner, cât și în fereastra de preferințe.</p></td></tr>
                 <tr><th>Comportament</th><td>
                     <label><input type="checkbox" name="s[block_scripts]" value="1" <?php checked( $s['block_scripts'] ); ?>> Blochează scripturile înainte de consimțământ</label><br>
                     <label><input type="checkbox" name="s[block_iframes]" value="1" <?php checked( $s['block_iframes'] ); ?>> Blochează iframe-urile terțe</label><br>
@@ -61,6 +65,12 @@ class CCM_Admin {
                 <tr><th>Versiune consimțământ</th><td>
                     <input type="number" name="s[consent_version]" value="<?php echo (int) $s['consent_version']; ?>" min="1">
                     <p class="description">Mărește pentru a re-cere consimțământul tuturor vizitatorilor (ex. după modificarea politicii).</p></td></tr>
+                <tr><th>Valabilitate consimțământ</th><td>
+                    <input type="number" name="s[cookie_expiry_days]" value="<?php echo (int) $s['cookie_expiry_days']; ?>" min="30" max="3650" style="width:90px"> zile
+                    <p class="description">Cât timp browserul păstrează alegerea vizitatorului înainte de a afișa din nou bannerul.</p></td></tr>
+                <tr><th>Păstrare jurnal</th><td>
+                    <input type="number" name="s[log_retention_days]" value="<?php echo (int) $s['log_retention_days']; ?>" min="7" max="3650" style="width:90px"> zile
+                    <p class="description">Consimțămintele mai vechi sunt șterse automat zilnic. Poți șterge tot jurnalul oricând din <a href="<?php echo esc_url( admin_url( 'admin.php?page=ccm-log' ) ); ?>">Jurnal de consimțământ</a>.</p></td></tr>
                 <tr><th>Token scanare</th><td>
                     <input class="large-text code" type="text" readonly value="<?php echo esc_attr( ccm_get_scan_token() ); ?>" onfocus="this.select()">
                     <p class="description">Lipește în <code>config.json</code> al scanerului headless pentru a trimite aici rezultatele scanării.</p>
@@ -98,7 +108,8 @@ class CCM_Admin {
             $out[ $k ] = empty( $in[ $k ] ) ? 0 : 1;
         $out['geo_regions']        = array_filter( array_map( 'strtoupper', array_map( 'trim', explode( ',', $in['geo_regions'] ?? '' ) ) ) );
         $out['consent_version']    = max( (int) $this->s['consent_version'], absint( $in['consent_version'] ?? 1 ) );
-        $out['cookie_expiry_days'] = max( 30, absint( $in['cookie_expiry_days'] ?? 365 ) );
+        $out['cookie_expiry_days'] = min( 3650, max( 30, absint( $in['cookie_expiry_days'] ?? 365 ) ) );
+        $out['log_retention_days'] = min( 3650, max( 7, absint( $in['log_retention_days'] ?? 180 ) ) );
 
         $out['custom_rules'] = array();
         foreach ( preg_split( '/\r\n|\r|\n/', $in['custom_rules_raw'] ?? '' ) as $line ) {
@@ -108,6 +119,7 @@ class CCM_Admin {
         }
 
         CCM_Plugin::instance()->update_settings( $out );
+        CCM_Legal::cleanup_logs();
         wp_safe_redirect( add_query_arg( array( 'page' => 'consent-suite', 'saved' => 1 ), admin_url( 'admin.php' ) ) );
         exit;
     }
@@ -125,7 +137,7 @@ class CCM_Admin {
         }
         $rows = $wpdb->get_results( "SELECT * FROM $t ORDER BY category, name LIMIT 500" ); ?>
         <div class="wrap"><h1>Cookie-uri</h1>
-        <p>Scanerul rulează zilnic prin WP-Cron. Cookie-urile setate prin JS de terți pot necesita scanerul headless (vezi documentația).</p>
+        <p>Scanerul rulează zilnic prin WP-Cron. Cookie-urile setate prin JS de terți pot necesita scanerul headless (vezi documentația). După scanare, regenerează <a href="<?php echo esc_url( admin_url( 'admin.php?page=ccm-legal' ) ); ?>">paginile legale</a> pentru a include cookie-urile noi.</p>
         <form method="post"><?php wp_nonce_field( 'ccm_cookies', 'ccm_nonce' ); ?>
         <table class="widefat striped"><thead><tr><th>Nume</th><th>Furnizor</th><th>Tip</th><th>Expirare</th><th>Categorie</th></tr></thead><tbody>
         <?php foreach ( $rows as $r ) : ?><tr>
@@ -148,9 +160,13 @@ class CCM_Admin {
         $per   = 50;
         $total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $t" );
         $rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $t ORDER BY id DESC LIMIT %d OFFSET %d", $per, ( $paged - 1 ) * $per ) );
-        $export = wp_nonce_url( admin_url( 'admin-post.php?action=ccm_export' ), 'ccm_export' ); ?>
+        $export = wp_nonce_url( admin_url( 'admin-post.php?action=ccm_export' ), 'ccm_export' );
+        $purge  = wp_nonce_url( admin_url( 'admin-post.php?action=ccm_purge_logs' ), 'ccm_purge_logs' ); ?>
         <div class="wrap"><h1>Jurnal de consimțământ
-            <a href="<?php echo esc_url( $export ); ?>" class="button">Exportă CSV</a></h1>
+            <a href="<?php echo esc_url( $export ); ?>" class="button">Exportă CSV</a>
+            <?php if ( $total ) : ?><a href="<?php echo esc_url( $purge ); ?>" class="button" onclick="return confirm('Ștergi definitiv tot jurnalul de consimțământ? Această acțiune nu poate fi anulată.');">Șterge jurnalul</a><?php endif; ?></h1>
+        <?php if ( isset( $_GET['purged'] ) ) : ?><div class="notice notice-success"><p>Jurnalul a fost șters (<?php echo (int) $_GET['purged']; ?> înregistrări).</p></div><?php endif; ?>
+        <p>Păstrare automată: <strong><?php echo (int) $this->s['log_retention_days']; ?> zile</strong>. Înregistrări: <?php echo (int) $total; ?>.</p>
         <table class="widefat striped"><thead><tr><th>Dată</th><th>Acțiune</th><th>Categorii (F/A/D)</th><th>Regiune</th><th>ID utilizator</th><th>Vers. consimțământ</th></tr></thead><tbody>
         <?php foreach ( $rows as $r ) : ?><tr>
             <td><?php echo esc_html( $r->created_at ); ?></td>
@@ -168,6 +184,94 @@ class CCM_Admin {
         </div><?php
     }
 
+    public function legal_page() {
+        if ( ! current_user_can( 'manage_options' ) ) return;
+        $c      = CCM_Legal::config();
+        $has    = false;
+        foreach ( CCM_Legal::TYPES as $type => $title ) {
+            if ( CCM_Legal::page_id( $type ) ) $has = true;
+        }
+        $errors = get_transient( 'ccm_legal_errors_' . get_current_user_id() );
+        if ( $errors ) delete_transient( 'ccm_legal_errors_' . get_current_user_id() );
+        $detected = CCM_Legal::cookie_count();
+        ?>
+        <div class='wrap'>
+        <h1>Pagini legale</h1>
+        <p>Generează conținutul pentru Termeni și condiții, Politica de confidențialitate și Politica de cookie-uri, pe baza datelor site-ului și a cookie-urilor detectate. Paginile pot fi create ca ciorne, ca să le verifici înainte de publicare.</p>
+        <div class='notice notice-warning'><p><strong>Verifică textele înainte de publicare.</strong> Modelele sunt generate automat și au caracter orientativ; ele nu constituie consultanță juridică. Adaptează-le la activitatea reală a site-ului.</p></div>
+        <?php if ( isset( $_GET['saved'] ) ) : ?><div class='notice notice-success'><p>Datele au fost salvate.</p></div><?php endif; ?>
+        <?php if ( isset( $_GET['created'] ) ) : ?><div class='notice notice-success'><p>Pagini generate: <strong><?php echo (int) $_GET['created']; ?></strong>. Le găsești mai jos.</p></div><?php endif; ?>
+        <?php if ( $errors ) : ?><div class='notice notice-error'><p>Unele pagini nu au putut fi actualizate:</p><ul><li><?php echo implode( '</li><li>', array_map( 'esc_html', (array) $errors ) ); ?></li></ul></div><?php endif; ?>
+        <p>Cookie-uri detectate: <strong><?php echo (int) $detected; ?></strong>. <a href='<?php echo esc_url( admin_url( 'admin.php?page=ccm-cookies' ) ); ?>'>Vezi lista de cookie-uri</a>.</p>
+
+        <form method='post' action='<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>'>
+            <?php wp_nonce_field( 'ccm_legal_save' ); ?>
+            <input type='hidden' name='action' value='ccm_legal_save'>
+            <table class='form-table'>
+                <tr><th><label for='ccm-operator'>Operator</label></th><td>
+                    <input id='ccm-operator' class='regular-text' type='text' name='operator' value='<?php echo esc_attr( $c['operator'] ); ?>' placeholder='<?php echo esc_attr( get_bloginfo( 'name' ) ); ?>'>
+                    <p class='description'>Numele persoanei sau al firmei care administrează site-ul. Dacă este gol, se folosește numele site-ului.</p></td></tr>
+                <tr><th><label for='ccm-email'>E-mail contact</label></th><td>
+                    <input id='ccm-email' class='regular-text' type='email' name='email' value='<?php echo esc_attr( $c['email'] ); ?>' placeholder='<?php echo esc_attr( get_option( 'admin_email' ) ); ?>'>
+                    <p class='description'>Adresa la care vizitatorii pot cere informații sau își pot exercita drepturile.</p></td></tr>
+                <tr><th><label for='ccm-address'>Adresă</label></th><td>
+                    <textarea id='ccm-address' class='regular-text' rows='3' name='address'><?php echo esc_textarea( $c['address'] ); ?></textarea>
+                    <p class='description'>Opțional. Apare în paginile generate acolo unde este relevant.</p></td></tr>
+                <tr><th>Stare pagini</th><td>
+                    <label><input type='radio' name='status' value='draft' <?php checked( $c['status'], 'draft' ); ?>> Ciornă (recomandat)</label><br>
+                    <label><input type='radio' name='status' value='publish' <?php checked( $c['status'], 'publish' ); ?>> Publicate direct</label>
+                    <p class='description'>Se aplică paginilor noi. O pagină deja publicată rămâne publicată dacă alegi Ciornă; o poți depublica din editor.</p></td></tr>
+            </table>
+            <p>
+                <button class='button' name='ccm_action' value='save'>Salvează datele</button>
+                <button class='button button-primary' name='ccm_action' value='create'><?php echo $has ? 'Salvează și actualizează paginile' : 'Salvează și creează paginile'; ?></button>
+            </p>
+        </form>
+
+        <?php if ( $has ) : ?>
+        <h2>Pagini create</h2><ul>
+        <?php foreach ( CCM_Legal::TYPES as $type => $title ) : $id = CCM_Legal::page_id( $type ); if ( ! $id ) continue; $edit = get_edit_post_link( $id ); $status = get_post_status( $id ); ?>
+            <li><strong><?php echo esc_html( $title ); ?></strong> — <?php echo 'publish' === $status ? 'publicată' : 'ciornă'; ?><?php if ( $edit ) : ?> · <a href='<?php echo esc_url( $edit ); ?>'>Editează</a><?php endif; ?><?php if ( 'publish' === $status ) : ?> · <a href='<?php echo esc_url( get_permalink( $id ) ); ?>'>Vezi</a><?php endif; ?></li>
+        <?php endforeach; ?></ul>
+        <?php endif; ?>
+
+        <h2>Previzualizare</h2>
+        <p>Previzualizarea folosește datele salvate. După o scanare nouă, apasă din nou butonul de actualizare pentru a include cookie-urile detectate.</p>
+        <?php foreach ( CCM_Legal::TYPES as $type => $title ) : ?>
+            <details class='ccm-legal-details' style='margin:0 0 16px'>
+                <summary style='cursor:pointer;padding:10px 0'><strong><?php echo esc_html( $title ); ?></strong></summary>
+                <div class='ccm-legal-preview' style='max-width:860px;background:#fff;border:1px solid #dcdcde;border-radius:4px;padding:20px 24px'>
+                    <?php echo wp_kses_post( CCM_Legal::generate( $type ) ); ?>
+                </div>
+            </details>
+        <?php endforeach; ?>
+        </div>
+        <?php
+    }
+
+    public function save_legal() {
+        if ( ! current_user_can( 'manage_options' ) ) wp_die();
+        check_admin_referer( 'ccm_legal_save' );
+        $in = wp_unslash( $_POST );
+        $config = array(
+            'operator' => sanitize_text_field( $in['operator'] ?? '' ),
+            'email'    => sanitize_email( $in['email'] ?? '' ),
+            'address'  => sanitize_textarea_field( $in['address'] ?? '' ),
+            'status'   => in_array( $in['status'] ?? '', array( 'draft', 'publish' ), true ) ? $in['status'] : 'draft',
+        );
+        update_option( 'ccm_legal', $config );
+        $args = array( 'page' => 'ccm-legal', 'saved' => 1 );
+        if ( isset( $in['ccm_action'] ) && 'create' === $in['ccm_action'] ) {
+            $result = CCM_Legal::create_pages( $config['status'] );
+            $args['created'] = count( $result['created'] );
+            if ( ! empty( $result['errors'] ) ) {
+                set_transient( 'ccm_legal_errors_' . get_current_user_id(), $result['errors'], 120 );
+            }
+        }
+        wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
+        exit;
+    }
+
     public function queue_scan() {
         if ( ! current_user_can( 'manage_options' ) ) wp_die();
         check_admin_referer( 'ccm_scan' );
@@ -181,6 +285,14 @@ class CCM_Admin {
         check_admin_referer( 'ccm_regen_token' );
         update_option( 'ccm_scan_token', wp_generate_password( 48, false ) );
         wp_safe_redirect( add_query_arg( array( 'page' => 'consent-suite', 'regenerated' => 1 ), admin_url( 'admin.php' ) ) );
+        exit;
+    }
+
+    public function purge_logs() {
+        if ( ! current_user_can( 'manage_options' ) ) wp_die();
+        check_admin_referer( 'ccm_purge_logs' );
+        $count = CCM_Legal::purge_logs();
+        wp_safe_redirect( add_query_arg( array( 'page' => 'ccm-log', 'purged' => $count ), admin_url( 'admin.php' ) ) );
         exit;
     }
 

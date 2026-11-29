@@ -30,7 +30,7 @@ class CCM_Public {
             'log'            => (bool) $this->s['log_consents'],
             'layout'         => $this->s['layout'],
             'position'       => $this->s['position'],
-            'showReject'     => in_array( $this->s['compliance_mode'], array( 'ccpa', 'both' ), true ),
+            'showReject'     => true,
             'colors'         => $this->s['colors'],
             'categories'     => $this->s['categories'],
             'texts'          => $this->s['texts'],

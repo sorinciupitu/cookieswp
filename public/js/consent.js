@@ -66,6 +66,7 @@
         log( action, consent );
         syncWpConsentApi( consent );
         document.dispatchEvent( new CustomEvent( 'ccm:changed', { detail: { consent: consent, action: action } } ) );
+        if ( state.modal ) { state.modal.remove(); state.modal = null; }
         if ( state.banner ) { state.banner.remove(); state.banner = null; }
         addRevisit();
     }
@@ -139,23 +140,24 @@
 
         var row = el( 'div', 'ccm-actions' );
         var accept = button( t.accept || 'Acceptă toate', 'ccm-btn ccm-btn--primary',
-    function () { save( fresh( true ), 'accept_all' ); } );
-accept.id = 'ccm-accept';
-row.appendChild( accept );
+            function () { save( fresh( true ), 'accept_all' ); } );
+        accept.id = 'ccm-accept';
+        row.appendChild( accept );
 
-if ( CFG.showReject ) {
-    var reject = button( t.reject || 'Respinge toate', 'ccm-btn ccm-btn--ghost',
-        function () { save( fresh( false ), 'reject_all' ); } );
-    reject.id = 'ccm-reject';
-    row.appendChild( reject );
-}
+        if ( CFG.showReject ) {
+            var reject = button( t.reject || 'Respinge toate', 'ccm-btn ccm-btn--ghost',
+                function () { save( fresh( false ), 'reject_all' ); } );
+            reject.id = 'ccm-reject';
+            row.appendChild( reject );
+        }
 
-var prefsBtn = button( t.prefs || 'Personalizează', 'ccm-btn ccm-btn--ghost', openPrefs );
-prefsBtn.id = 'ccm-prefs';
-row.appendChild( prefsBtn );
+        var prefsBtn = button( t.prefs || 'Personalizează', 'ccm-btn ccm-btn--ghost', openPrefs );
+        prefsBtn.id = 'ccm-prefs';
+        row.appendChild( prefsBtn );
 
-b.appendChild( row );
-document.body.appendChild( b );
+        b.appendChild( row );
+        document.body.appendChild( b );
+        state.banner = b;
     }
 
     function openPrefs() {
@@ -181,12 +183,19 @@ document.body.appendChild( b );
             boxes[ key ] = cb;
         } );
         card.appendChild( list );
-        card.appendChild( button( t.save || 'Salvează preferințele', 'ccm-btn ccm-btn--primary', function () {
+
+        var actions = el( 'div', 'ccm-modal__actions' );
+        actions.appendChild( button( t.reject || 'Respinge toate', 'ccm-btn ccm-btn--ghost', function () {
+            save( fresh( false ), 'reject_all' );
+            wrap.remove(); state.modal = null;
+        } ) );
+        actions.appendChild( button( t.save || 'Salvează preferințele', 'ccm-btn ccm-btn--primary', function () {
             var c = fresh( false );
             CATS.forEach( function ( k ) { c[ k ] = boxes[ k ] ? boxes[ k ].checked : false; } );
             save( c, 'custom' );
             wrap.remove(); state.modal = null;
         } ) );
+        card.appendChild( actions );
 
         var x = el( 'button', 'ccm-modal__close' ); x.type = 'button'; x.textContent = '×';
         x.addEventListener( 'click', function () { wrap.remove(); state.modal = null; } );

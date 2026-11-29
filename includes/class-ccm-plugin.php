@@ -11,6 +11,7 @@ final class CCM_Plugin {
     }
 
     private function __construct() {
+        ccm_maybe_upgrade();
         $this->settings = wp_parse_args( get_option( 'ccm_settings', array() ), ccm_default_settings() );
 
         add_action( 'init', function () {
@@ -23,6 +24,7 @@ final class CCM_Plugin {
             new CCM_Public( $this->settings );
         }
 
+        CCM_Legal::init();
         new CCM_Blocker( $this->settings );
         new CCM_Rest( $this->settings );
         $this->scanner = new CCM_Scanner( $this->settings );
